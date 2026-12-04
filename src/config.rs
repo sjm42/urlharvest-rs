@@ -38,6 +38,9 @@ impl OptsCommon {
     }
 
     pub fn start_pgm(&self, name: &str) {
+        // Rustls keeps the first provider installed in this process.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
         tracing_fmt()
             .with_max_level(self.get_loglevel())
             .with_target(false)
@@ -95,6 +98,24 @@ impl ConfigCommon {
         config.template_tz = Some(template_tz);
 
         Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_installs_crypto_provider_with_hybrid_key_exchange() {
+        OptsCommon::parse_from(["urlharvest"]).start_pgm("urlharvest");
+
+        let provider = rustls::crypto::CryptoProvider::get_default().unwrap();
+        assert!(
+            provider
+                .kx_groups
+                .iter()
+                .any(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+        );
     }
 }
 // EOF

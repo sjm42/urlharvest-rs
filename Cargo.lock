@@ -287,9 +287,9 @@ dependencies = [
 
 [[package]]
 name = "brotli"
-version = "9.1.4"
+version = "9.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b65cb6fd24c7b98e80e86782c3367ea07793c0a5d72371ecd62132c964a20938"
+checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
@@ -2346,8 +2346,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
+ "log",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
@@ -3329,7 +3329,7 @@ dependencies = [
 
 [[package]]
 name = "urlharvest"
-version = "2.2.2"
+version = "2.2.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -3348,6 +3348,7 @@ dependencies = [
  "linemux",
  "regex",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "shellexpand",

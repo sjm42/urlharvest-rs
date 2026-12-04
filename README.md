@@ -117,6 +117,11 @@ An example config is provided in `config/urlharvest.json`:
 
 Paths support shell expansion (e.g. `$HOME`).
 
+PostgreSQL and HTTPS connections use rustls with AWS-LC, which supports the hybrid `X25519MLKEM768` key exchange.
+SQLx prefers TLS by default. To require TLS and verify the server certificate and hostname, set
+`sslmode=verify-full` in `db_url`. For a private CA, also set `sslrootcert` to its PEM certificate path.
+Use `sslmode=disable` for a connection that should skip TLS, such as a local Unix socket.
+
 `urllog_actions` relies on an authenticating reverse proxy. Keep its listener on loopback or a private interface,
 and protect the search UI and both `/remove_url` and `/remove_meta` routes at the proxy. The application provides
 no authentication or authorization. Its existing administration actions use GET requests; proxy authentication
