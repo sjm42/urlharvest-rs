@@ -12,6 +12,14 @@ Jump to: [2.2 robustness](#220---2026-10-19) · [2.0 Axum](#200---2025-10-08) ·
 
 ## Unreleased
 
+## 2.2.5 - 2026-12-31
+
+- Replaced the unmaintained date and time libraries chrono and chrono-tz with jiff.
+- Fixed times that `--read-history` gives to URLs posted during the hour that is repeated when daylight saving ends. They
+  are now taken as the first occurrence, as documented, instead of the second. URLs imported earlier are not changed.
+- Timezones follow the system's timezone data, so rule changes come with system updates. Data bundled in the program is
+  used for names that the system does not have.
+- The error message for an unknown timezone names the right setting, `template_timezone`.
 - The program can be built without git, such as from a source archive. The branch and commit are then shown as `unknown`
   in the `--debug` log.
 - The commit shown in the `--debug` log is always the one that was built. It could be an older one.

@@ -92,7 +92,7 @@ All programs read the same JSON file, by default `$HOME/urlharvest/config/urlhar
 | `irc_log_dir` | Directory containing the irssi log files |
 | `db_url` | PostgreSQL connection string, such as `postgres:///url` |
 | `template_dir` | Directory of the Tera (`.tera`) and Handlebars (`.hbs`) templates |
-| `template_timezone` | Timezone of each generated page, such as `"url.html": "EET"`. `*` is the default for the others |
+| `template_timezone` | [IANA name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) of the timezone of each generated page, such as `"url.html": "Europe/Helsinki"`. `*` is the default for the others |
 | `html_dir` | Output directory for the generated pages |
 | `regex_log` | Regex for log file names. Capture group 1 is the channel name |
 | `regex_nick` | Regex for the nick on a log line, in capture group 1 |

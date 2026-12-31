@@ -81,6 +81,7 @@ async fn main() -> anyhow::Result<()> {
         // "--- Log opened Sun Aug 08 13:37:42 2021"
         let re_timestamp = Regex::new(RE_TIMESTAMP)?;
 
+        let tz = TimeZone::system();
         let mut tx_i: usize = 0;
         let mut tx = db.dbc.begin().await?;
         for log_f in &log_files {
@@ -91,19 +92,19 @@ async fn main() -> anyhow::Result<()> {
                 .to_os_string();
             let chan = chans.get(&log_nopath).unwrap_or(&chan_unk);
             let reader = io::BufReader::new(fs::File::open(log_f.path())?);
-            let mut current_ts = Local::now();
+            let mut current_ts = Timestamp::now().to_zoned_datetime(tz.clone());
             for line in reader.lines() {
                 let msg = line?;
                 // Most common case
-                if let Some(new_ts) = detect_hourmin(&re_hourmin, &msg, current_ts) {
+                if let Some(new_ts) = detect_hourmin(&re_hourmin, &msg, &current_ts) {
                     current_ts = new_ts;
                 }
                 // Second common case
-                else if let Some(new_ts) = detect_daychange(&re_daychange, &msg) {
+                else if let Some(new_ts) = detect_daychange(&re_daychange, &msg, &tz) {
                     current_ts = new_ts;
                 }
                 // Least common case
-                else if let Some(new_ts) = detect_timestamp(&re_timestamp, &msg) {
+                else if let Some(new_ts) = detect_timestamp(&re_timestamp, &msg, &tz) {
                     current_ts = new_ts;
                 }
 
@@ -112,7 +113,7 @@ async fn main() -> anyhow::Result<()> {
                     &re_nick,
                     &re_url,
                     IrcCtx {
-                        ts: current_ts.timestamp(),
+                        ts: current_ts.timestamp().as_second(),
                         chan: chan.to_string(),
                         msg,
                     },
@@ -155,7 +156,7 @@ async fn main() -> anyhow::Result<()> {
             &re_nick,
             &re_url,
             IrcCtx {
-                ts: Utc::now().timestamp(),
+                ts: Timestamp::now().as_second(),
                 chan: chan.to_string(),
                 msg: msg.to_string(),
             },
@@ -167,34 +168,42 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn detect_hourmin<S: AsRef<str>>(re: &Regex, msg: S, current: DateTime<Local>) -> Option<DateTime<Local>> {
+fn detect_hourmin<S: AsRef<str>>(re: &Regex, msg: S, current: &ZonedDateTime) -> Option<ZonedDateTime> {
     let m = re.captures(msg.as_ref())?;
     let (hh, mm) = m
         .iter()
         .skip(1)
-        .filter_map(|m| m?.as_str().parse::<u32>().ok())
+        .filter_map(|m| m?.as_str().parse::<i8>().ok())
         .collect_tuple()?;
 
-    let naive_ts = current.date_naive().and_time(NaiveTime::from_hms_opt(hh, mm, 0)?);
-    // A minute-only log cannot disambiguate the repeated hour at DST fall-back.
-    // Choose its first occurrence consistently; invalid spring-forward times are rejected.
-    Local.from_local_datetime(&naive_ts).earliest()
+    let time = civil::Time::new(hh, mm, 0, 0).ok()?;
+    resolve_local(current.date().to_datetime(time), current.time_zone())
 }
 
-fn detect_daychange<S: AsRef<str>>(re: &Regex, msg: S) -> Option<DateTime<Local>> {
+fn detect_daychange<S: AsRef<str>>(re: &Regex, msg: S, tz: &TimeZone) -> Option<ZonedDateTime> {
     let m = re.captures(msg.as_ref())?;
-    let date = NaiveDate::parse_from_str(&format!("{} {} {}", &m[3], &m[1], &m[2]), "%Y %b %d").ok()?;
-    Local.from_local_datetime(&date.and_hms_opt(0, 0, 0)?).earliest()
+    let date = civil::Date::strptime("%Y %b %d", format!("{} {} {}", &m[3], &m[1], &m[2])).ok()?;
+    resolve_local(date.to_datetime(civil::Time::midnight()), tz)
 }
 
-fn detect_timestamp<S: AsRef<str>>(re: &Regex, msg: S) -> Option<DateTime<Local>> {
+fn detect_timestamp<S: AsRef<str>>(re: &Regex, msg: S, tz: &TimeZone) -> Option<ZonedDateTime> {
     let m = re.captures(msg.as_ref())?;
-    let naive = NaiveDateTime::parse_from_str(
-        &format!("{} {} {} {}:{}:{}", &m[6], &m[1], &m[2], &m[3], &m[4], &m[5]),
+    let datetime = civil::DateTime::strptime(
         "%Y %b %d %H:%M:%S",
+        format!("{} {} {} {}:{}:{}", &m[6], &m[1], &m[2], &m[3], &m[4], &m[5]),
     )
     .ok()?;
-    Local.from_local_datetime(&naive).earliest()
+    resolve_local(datetime, tz)
+}
+
+// A minute-only log cannot disambiguate the repeated hour at DST fall-back.
+// Choose its first occurrence consistently; invalid spring-forward times are rejected.
+fn resolve_local(datetime: civil::DateTime, tz: &TimeZone) -> Option<ZonedDateTime> {
+    let resolved = tz.to_ambiguous_zoned_datetime(datetime);
+    if matches!(resolved.offset(), AmbiguousOffset::Gap { .. }) {
+        return None;
+    }
+    resolved.earlier().ok()
 }
 
 fn capture_regex(pattern: &str, name: &str) -> anyhow::Result<Regex> {
@@ -255,31 +264,48 @@ fn parse_ircmsg(cfg: &ConfigCommon, re_nick: &Regex, re_url: &Regex, ctx: IrcCtx
 mod tests {
     use super::*;
 
+    fn helsinki() -> TimeZone {
+        find_timezone("Europe/Helsinki").unwrap()
+    }
+
     #[test]
     fn parses_irssi_history_markers_with_named_months_and_padded_days() {
+        let tz = helsinki();
         let day = Regex::new(RE_DAYCHANGE).unwrap();
         let opened = Regex::new(RE_TIMESTAMP).unwrap();
         assert_eq!(
-            detect_daychange(&day, "--- Day changed Fri Aug 13 2021")
+            detect_daychange(&day, "--- Day changed Fri Aug 13 2021", &tz)
                 .unwrap()
-                .date_naive(),
-            NaiveDate::from_ymd_opt(2021, 8, 13).unwrap()
+                .datetime(),
+            civil::date(2021, 8, 13).at(0, 0, 0, 0)
         );
-        let dt = detect_timestamp(&opened, "--- Log opened Sun Aug  8 13:37:42 2021").unwrap();
-        assert_eq!(dt.date_naive(), NaiveDate::from_ymd_opt(2021, 8, 8).unwrap());
-        assert_eq!(dt.time(), NaiveTime::from_hms_opt(13, 37, 42).unwrap());
-        assert!(detect_daychange(&day, "--- Day changed Fri Feb 30 2021").is_none());
-        assert!(detect_timestamp(&opened, "--- Log opened Sun Aug 08 25:37:42 2021").is_none());
+        let dt = detect_timestamp(&opened, "--- Log opened Sun Aug  8 13:37:42 2021", &tz).unwrap();
+        assert_eq!(dt.datetime(), civil::date(2021, 8, 8).at(13, 37, 42, 0));
+        assert_eq!(dt.timestamp().as_second(), 1628419062);
+        assert!(detect_daychange(&day, "--- Day changed Fri Feb 30 2021", &tz).is_none());
+        assert!(detect_timestamp(&opened, "--- Log opened Sun Aug 08 25:37:42 2021", &tz).is_none());
     }
 
     #[test]
     fn updates_minutes_without_changing_history_date() {
         let re = Regex::new(RE_HOURMIN).unwrap();
-        let current = Local.with_ymd_and_hms(2021, 8, 8, 13, 0, 0).unwrap();
-        let dt = detect_hourmin(&re, "13:37 <nick> hello", current).unwrap();
-        assert_eq!(dt.date_naive(), current.date_naive());
-        assert_eq!(dt.time(), NaiveTime::from_hms_opt(13, 37, 0).unwrap());
-        assert!(detect_hourmin(&re, "25:00 invalid", current).is_none());
+        let current = resolve_local(civil::date(2021, 8, 8).at(13, 0, 0, 0), &helsinki()).unwrap();
+        let dt = detect_hourmin(&re, "13:37 <nick> hello", &current).unwrap();
+        assert_eq!(dt.datetime(), civil::date(2021, 8, 8).at(13, 37, 0, 0));
+        assert!(detect_hourmin(&re, "25:00 invalid", &current).is_none());
+    }
+
+    #[test]
+    fn rejects_skipped_and_takes_first_of_repeated_local_times() {
+        let re = Regex::new(RE_HOURMIN).unwrap();
+        let tz = helsinki();
+        let spring = resolve_local(civil::date(2021, 3, 28).at(0, 0, 0, 0), &tz).unwrap();
+        assert!(detect_hourmin(&re, "03:00 <nick> hello", &spring).is_none());
+        assert!(detect_hourmin(&re, "03:30 <nick> hello", &spring).is_none());
+        assert!(detect_hourmin(&re, "04:00 <nick> hello", &spring).is_some());
+        let autumn = resolve_local(civil::date(2021, 10, 31).at(0, 0, 0, 0), &tz).unwrap();
+        let dt = detect_hourmin(&re, "03:30 <nick> hello", &autumn).unwrap();
+        assert_eq!(dt.timestamp().as_second(), 1635640200);
     }
 
     #[test]

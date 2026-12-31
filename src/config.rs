@@ -72,7 +72,7 @@ pub struct ConfigCommon {
     pub url_blacklist: Vec<String>,
 
     #[serde(skip)]
-    pub template_tz: Option<HashMap<String, Tz>>,
+    pub template_tz: Option<HashMap<String, TimeZone>>,
 }
 
 impl ConfigCommon {
@@ -86,12 +86,12 @@ impl ConfigCommon {
         let mut template_tz = HashMap::new();
         // Parse the timezone strings
         for (k, v) in &config.template_timezone {
-            match v.as_str().parse::<Tz>() {
+            match find_timezone(v) {
                 Ok(tz) => {
                     template_tz.insert(k.to_string(), tz);
                 }
                 Err(e) => {
-                    bail!("error parsing url_dup_timezone \"{k}\": \"{v}\" - {e}");
+                    bail!("error parsing template_timezone \"{k}\": \"{v}\" - {e}");
                 }
             }
         }

@@ -75,16 +75,13 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn generate_pages(dbc: &mut DbCtx, tera: &Tera, cfg: &ConfigCommon) -> anyhow::Result<()> {
-    let mut now = Utc::now();
-    let ts_limit = now.timestamp() - URL_EXPIRE;
+    let mut start = time::Instant::now();
+    let ts_limit = Timestamp::now().as_second() - URL_EXPIRE;
     info!("Generating URL logs starting from {}", ts_limit.ts_long());
     let (db_data, db_data_uniq) = read_db(dbc, ts_limit).await?;
-    info!(
-        "Database read took {} ms.",
-        Utc::now().signed_duration_since(now).num_milliseconds()
-    );
+    info!("Database read took {} ms.", start.elapsed().as_millis());
 
-    now = Utc::now();
+    start = time::Instant::now();
     let html_dir = &cfg.html_dir;
     for template in tera.get_template_names() {
         let basename = template.strip_suffix(TPL_SUFFIX).unwrap_or(template);
@@ -92,23 +89,22 @@ async fn generate_pages(dbc: &mut DbCtx, tera: &Tera, cfg: &ConfigCommon) -> any
         let filename_tmp = format!(
             "{filename_out}.{}.{}.tmp",
             std::process::id(),
-            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+            Timestamp::now().as_nanosecond()
         );
-        let tz = match cfg.template_tz.as_ref() {
-            Some(map) => get_wild(map, basename).unwrap_or(&Tz::UTC),
-            None => &Tz::UTC,
-        };
+        let tz = cfg
+            .template_tz
+            .as_ref()
+            .and_then(|map| get_wild(map, basename))
+            .cloned()
+            .unwrap_or(TimeZone::UTC);
 
         info!("Generating {filename_out} from {template}");
-        let ctx = generate_ctx(&db_data, &db_data_uniq, tz).await?;
+        let ctx = generate_ctx(&db_data, &db_data_uniq, &tz).await?;
         let template_output = tera.render(template, &ctx)?;
         fs::write(&filename_tmp, template_output)?;
         fs::rename(&filename_tmp, &filename_out)?;
     }
-    info!(
-        "Template rendering took {} ms.",
-        Utc::now().signed_duration_since(now).num_milliseconds()
-    );
+    info!("Template rendering took {} ms.", start.elapsed().as_millis());
     Ok(())
 }
 
@@ -200,7 +196,11 @@ async fn read_db(dbc: &mut DbCtx, ts_limit: i64) -> anyhow::Result<(Vec<DbRead>,
     Ok((db_data, db_data_uniq))
 }
 
-async fn generate_ctx(db_data: &Vec<DbRead>, db_data_uniq: &Vec<DbRead>, tz: &Tz) -> anyhow::Result<tera::Context> {
+async fn generate_ctx(
+    db_data: &Vec<DbRead>,
+    db_data_uniq: &Vec<DbRead>,
+    tz: &TimeZone,
+) -> anyhow::Result<tera::Context> {
     let mut data: HashMap<CtxData, Vec<String>> = HashMap::with_capacity(CTX_NUM);
     // Magic to iterate through all enum variants
     for k in enum_iterator::all::<CtxData>() {
@@ -209,7 +209,7 @@ async fn generate_ctx(db_data: &Vec<DbRead>, db_data_uniq: &Vec<DbRead>, tz: &Tz
     }
 
     let mut ctx = tera::Context::new();
-    ctx.insert("last_change", &Utc::now().timestamp().ts_long_tz(tz));
+    ctx.insert("last_change", &Timestamp::now().as_second().ts_long_tz(tz));
 
     let mut n_rows: usize = 0;
     for row in db_data {
@@ -302,7 +302,7 @@ mod tests {
             url: url.into(),
             title: "Example".into(),
         }];
-        let ctx = generate_ctx(&rows, &rows, &Tz::UTC).await.unwrap();
+        let ctx = generate_ctx(&rows, &rows, &TimeZone::UTC).await.unwrap();
         let mut tera = Tera::new();
         tera.load_from_glob(concat!(env!("CARGO_MANIFEST_DIR"), "/templates/*.tera"))
             .unwrap();
@@ -380,7 +380,7 @@ mod tests {
             url: "https://example.com".to_owned(),
             title: "Example".to_owned(),
         }];
-        let context = generate_ctx(&rows, &unique_rows, &Tz::UTC)
+        let context = generate_ctx(&rows, &unique_rows, &TimeZone::UTC)
             .await
             .expect("representative template context should build");
 
