@@ -61,10 +61,6 @@ libc = "0.2.191"
 [dev-dependencies]
 flate2 = "1.1"
 
-[build-dependencies]
-anyhow = "1.0"
-build-data = "0.3"
-
 
 [profile.release]
 lto = "fat"

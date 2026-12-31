@@ -12,6 +12,11 @@ Jump to: [2.2 robustness](#220---2026-10-19) · [2.0 Axum](#200---2025-10-08) ·
 
 ## Unreleased
 
+- The program can be built without git, such as from a source archive. The branch and commit are then shown as `unknown`
+  in the `--debug` log.
+- The commit shown in the `--debug` log is always the one that was built. It could be an older one.
+- Debug builds notice new migrations. Earlier they could leave them out until something else changed.
+
 ## 2.2.4 - 2026-12-31
 
 - Updated tokio to 1.55 and itertools to 0.16, along with mio, socket2 and getrandom.
