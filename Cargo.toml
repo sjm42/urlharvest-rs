@@ -2,7 +2,7 @@
 
 [package]
 name = "urlharvest"
-version = "2.2.3"
+version = "2.2.4"
 authors = ["Sami J. Mäkinen <sjm@iki.fi>"]
 description = "URL harvester for IRC"
 repository = "https://github.com/sjm42/urlharvest-rs"
@@ -24,7 +24,7 @@ enum-iterator = "2.3"
 futures = "0.3"
 handlebars = "6.4"
 html5ever = "0.40"
-itertools = "0.15"
+itertools = "0.16"
 linemux = "0.3"
 regex = "1.13"
 reqwest = { version = "0.13", features = [
@@ -50,12 +50,12 @@ sqlx = { version = "0.9", features = [
     "sqlite",
 ] }
 tera = { version = "2.4", features = ["glob_fs"] }
-tokio = { version = "1.54", features = ["full"] }
+tokio = { version = "1.55", features = ["full"] }
 tracing = { version = "0.1", features = ["log"] }
 tracing-subscriber = "0.3"
 url = "2.5"
-# to fix OPNsense/FreeBSD build, sigh
-libc = "=0.2.189"
+# 0.2.190 breaks the OPNsense/FreeBSD build: mio 0.8 (via linemux) needs NOTE_PCTRLMASK, restored in 0.2.191
+libc = "0.2.191"
 
 
 [dev-dependencies]
