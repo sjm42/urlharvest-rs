@@ -4,6 +4,7 @@ use html5ever::tokenizer::{
     BufferQueue, CharacterTokens, EndTag, StartTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
     states::RawKind,
 };
+use url::Url;
 
 use crate::*;
 
@@ -21,6 +22,7 @@ pub struct HtmlMetadata {
 #[derive(Default)]
 struct MetadataState {
     metadata: HtmlMetadata,
+    prefer_open_graph: bool,
     active: bool,
     title_seen: bool,
     title: TitleText,
@@ -84,10 +86,17 @@ impl MetadataState {
                     let name = ["property", "name", "http-equiv"]
                         .iter()
                         .find_map(|name| tag.attrs.iter().find(|a| &*a.name.local == *name));
-                    if name.is_some_and(|a| a.value.eq_ignore_ascii_case("description"))
+                    if let Some(name) = name
                         && let Some(attr) = tag.attrs.iter().find(|a| &*a.name.local == "content")
                     {
-                        self.metadata.descr = bounded_text(&attr.value, DESCRIPTION_BYTES);
+                        if name.value.eq_ignore_ascii_case("description") {
+                            self.metadata.descr = bounded_text(&attr.value, DESCRIPTION_BYTES);
+                        } else if self.prefer_open_graph
+                            && self.metadata.title.is_none()
+                            && name.value.eq_ignore_ascii_case("og:title")
+                        {
+                            self.metadata.title = instagram_open_graph_title(&attr.value);
+                        }
                     }
                 }
                 "title" => {
@@ -111,7 +120,6 @@ impl MetadataState {
     }
 }
 
-#[derive(Default)]
 struct MetadataSink(Cell<MetadataState>);
 
 impl TokenSink for MetadataSink {
@@ -136,7 +144,54 @@ pub(crate) fn bounded_text(text: &str, max_bytes: usize) -> Option<String> {
 }
 
 pub fn extract_metadata(body: &str) -> HtmlMetadata {
-    let tokenizer = Tokenizer::new(MetadataSink::default(), Default::default());
+    parse_metadata(body, false)
+}
+
+pub(crate) fn extract_metadata_for_url(body: &str, input: &str) -> HtmlMetadata {
+    parse_metadata(body, is_instagram_post(input))
+}
+
+fn is_instagram_post(input: &str) -> bool {
+    let Ok(url) = Url::parse(input) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || !matches!(
+            url.host_str(),
+            Some("instagram.com" | "www.instagram.com" | "m.instagram.com")
+        )
+    {
+        return false;
+    }
+
+    let mut path = url.path().trim_end_matches('/').split('/').skip(1);
+    let shortcode = match (path.next(), path.next(), path.next(), path.next()) {
+        (Some("p" | "reel"), Some(shortcode), None, None) => shortcode,
+        (Some(profile), Some("p" | "reel"), Some(shortcode), None) if !profile.is_empty() => shortcode,
+        _ => return false,
+    };
+    !shortcode.is_empty()
+        && shortcode
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+}
+
+fn instagram_open_graph_title(text: &str) -> Option<String> {
+    let mut title = TitleText::default();
+    title.push(text, TITLE_BYTES);
+    title.finish().filter(|title| {
+        !["Instagram", "Instagram photos and videos", "Log in • Instagram"]
+            .iter()
+            .any(|generic| title.eq_ignore_ascii_case(generic))
+    })
+}
+
+fn parse_metadata(body: &str, prefer_open_graph: bool) -> HtmlMetadata {
+    let sink = MetadataSink(Cell::new(MetadataState {
+        prefer_open_graph,
+        ..Default::default()
+    }));
+    let tokenizer = Tokenizer::new(sink, Default::default());
     let queue = BufferQueue::default();
     let mut offset = 0;
     while offset < body.len() {
@@ -147,13 +202,80 @@ pub fn extract_metadata(body: &str) -> HtmlMetadata {
     }
     tokenizer.end();
     let mut state = tokenizer.sink.0.into_inner();
-    state.metadata.title = state.title.finish();
+    state.metadata.title = state.metadata.title.or_else(|| state.title.finish());
     state.metadata
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_instagram_post_and_reel_permalinks() {
+        for input in [
+            "https://www.instagram.com/reel/Dhpk9sMIIq7/?igsh=tracking#fragment",
+            "https://www.instagram.com/alex/reel/Dhpk9sMIIq7/",
+            "https://instagram.com/p/a-b_C",
+            "http://m.instagram.com/alex/p/a-b_C/",
+        ] {
+            assert!(is_instagram_post(input), "{input}");
+        }
+        for input in [
+            "https://instagram.com/alex/",
+            "https://instagram.com/stories/alex/123/",
+            "https://instagram.com/reel/",
+            "https://instagram.com/p/a%20b/",
+            "https://instagram.com/p/a-b_C/extra",
+            "https://instagram.com.example/reel/Dhpk9sMIIq7/",
+            "ftp://instagram.com/p/a-b_C",
+        ] {
+            assert!(!is_instagram_post(input), "{input}");
+        }
+    }
+
+    #[test]
+    fn instagram_prefers_the_first_useful_open_graph_title_and_keeps_other_metadata() {
+        let body = "<html lang='en'><title>Page title</title>\
+            <script>\"<meta property='og:title' content='Fake'>\"</script>\
+            <meta property='og:title' content='Instagram'>\
+            <meta name='description' content='Fireworks &amp; friends'>\
+            <meta property='OG:TITLE' content='Alex on Instagram: &quot;Fireworks &amp; friends&quot;'>\
+            <meta property='og:title' content='Later title'>";
+        let metadata = extract_metadata_for_url(body, "https://www.instagram.com/reel/a-b_C/");
+        assert_eq!(
+            metadata.title.as_deref(),
+            Some("Alex on Instagram: \"Fireworks & friends\"")
+        );
+        assert_eq!(metadata.lang.as_deref(), Some("en"));
+        assert_eq!(metadata.descr.as_deref(), Some("Fireworks & friends"));
+
+        for input in ["https://example.com/p/a-b_C", "https://instagram.com/alex/"] {
+            let metadata = extract_metadata_for_url(body, input);
+            assert_eq!(metadata.title.as_deref(), Some("Page title"));
+        }
+    }
+
+    #[test]
+    fn instagram_falls_back_to_the_html_title_when_open_graph_is_missing_or_generic() {
+        let input = "https://instagram.com/p/a-b_C";
+        for meta in [
+            "",
+            "<meta property='og:title' content='  '>",
+            "<meta property='og:title' content='Instagram'>",
+            "<meta property='og:title' content='instagram photos and videos'>",
+            "<meta property='og:title' content='Log in • Instagram'>",
+        ] {
+            let metadata = extract_metadata_for_url(&format!("<title>Page title</title>{meta}"), input);
+            assert_eq!(metadata.title.as_deref(), Some("Page title"), "{meta}");
+        }
+    }
+
+    #[test]
+    fn bounds_instagram_open_graph_titles_without_splitting_unicode() {
+        let body = format!("<meta property='og:title' content='{}'>", "🦀".repeat(200));
+        let metadata = extract_metadata_for_url(&body, "https://instagram.com/p/a-b_C");
+        assert_eq!(metadata.title.unwrap(), "🦀".repeat(99) + "...");
+    }
 
     #[test]
     fn extracts_metadata_with_entities_and_ignores_fake_tags() {

@@ -12,6 +12,11 @@ Jump to: [2.2 robustness](#220---2026-10-19) · [2.0 Axum](#200---2025-10-08) ·
 
 ## Unreleased
 
+## 2.2.9 - 2027-01-01
+
+- Instagram posts and Reels show the page's Open Graph title when available, with the HTML title as a fallback.
+  Use the refresh button to update a title that was already fetched.
+
 ## 2.2.8 - 2027-01-01
 
 - YouTube watch, Shorts, live, embed and `youtu.be` links now show the video's title on the generated pages and in

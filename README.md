@@ -10,6 +10,7 @@ and published as HTML pages and a searchable web UI.
 - **Follows irssi logs live**, and can import old logs with their original dates
 - **Fetches the title, language and description** of each page, without letting posted URLs reach your internal network
 - **Shows YouTube video titles** and **previews of public X and Twitter posts**
+- **Uses Open Graph titles** for Instagram posts and Reels
 - **Generates static HTML pages** of the last seven days, per channel or combined, from your own templates and in the
   timezone of your choice
 - **Search** by channel, nick, URL and title, with wildcards
@@ -188,10 +189,12 @@ browser of someone who is logged in (CSRF). Take this into account in the access
   `publish.x.com`. It uses the author and a plain-text excerpt from the oEmbed response as the title.
 - For YouTube watch, Shorts, live, embed and `youtu.be` links, `urllog_meta` sends a canonical URL containing the
   video ID to `www.youtube.com/oembed` and uses the returned title. The lookup works without an API key.
-- Language and description are stored as `(N/A)` for successful oEmbed lookups. Use the refresh button to fetch a
-  preview or video title for a previously processed link.
+- Language and description are stored as `(N/A)` for successful oEmbed lookups.
+- For Instagram posts and Reels, `urllog_meta` prefers the page's Open Graph title (`og:title`). If it is missing,
+  blank or a generic Instagram title, it uses the HTML title.
 - Titles are limited to 400 bytes, language tags to 128 and descriptions to 4096.
-- A failed fetch is stored with the error as its title, and is not retried. Use the refresh button for that.
+- A failed fetch is stored with the error as its title. Use the refresh button to retry a failed fetch or update
+  any previously processed link.
 - Run only one `urllog_meta` at a time.
 
 ### Pages and search
@@ -209,6 +212,9 @@ The schema is managed with [SQLx migrations](https://docs.rs/sqlx/latest/sqlx/mi
 
 - **url** has a row for each sighting: `(id, seen, channel, nick, url)`, where `seen` is a Unix timestamp
 - **url_meta** has the metadata of a sighting: `(id, url_id, lang, title, descr)`
+
+When `sjmb` shares this database with `url_log_metadata` enabled, `urllog_meta` fetches metadata for sightings that
+the bot recorded without a preview.
 
 Triggers send notifications of changes to two channels:
 

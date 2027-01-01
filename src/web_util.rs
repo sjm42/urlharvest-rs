@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use url::{Host, Url};
 
 use crate::{
+    html_meta::extract_metadata_for_url,
     oembed::{OEmbedRequest, YouTubeEmbed},
     x_embed::XEmbed,
     *,
@@ -88,7 +89,12 @@ impl HttpFetcher {
                 .get_json::<YouTubeEmbed>(url.as_str())
                 .await?
                 .and_then(YouTubeEmbed::title),
-            None => return Ok(self.get_text(input).await?.map(|text| extract_metadata(&text.body))),
+            None => {
+                return Ok(self
+                    .get_text(input)
+                    .await?
+                    .map(|text| extract_metadata_for_url(&text.body, input)));
+            }
         };
         Ok(title.map(|title| HtmlMetadata {
             title: Some(title),
@@ -264,9 +270,13 @@ fn public_v6(ip: Ipv6Addr) -> bool {
 mod tests {
     use super::*;
 
-    // The test client explicitly maps a fake public hostname to the local fixture.
+    // The test client explicitly maps the requested hostname to the local fixture.
     // Production clients always use PublicResolver and cannot make this override.
     async fn fixture(headers: &str, body: Option<Vec<u8>>) -> (HttpFetcher, String, JoinHandle<()>) {
+        fixture_on("public.test", headers, body).await
+    }
+
+    async fn fixture_on(host: &str, headers: &str, body: Option<Vec<u8>>) -> (HttpFetcher, String, JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let headers = format!("{headers}\r\nConnection: close\r\n\r\n");
@@ -291,12 +301,12 @@ mod tests {
         let client = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
-            .resolve("public.test", address)
+            .resolve(host, address)
             .build()
             .unwrap();
         (
             HttpFetcher { client },
-            format!("http://public.test:{}/", address.port()),
+            format!("http://{host}:{}/", address.port()),
             server,
         )
     }
@@ -340,6 +350,20 @@ mod tests {
         assert_eq!(metadata.title.as_deref(), Some("Fish & chips"));
         assert_eq!(metadata.lang.as_deref(), Some("fi"));
         assert_eq!(metadata.descr.as_deref(), Some("Lunch"));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fetches_open_graph_title_from_instagram_post_html() {
+        let body = br#"<title>Page title</title><meta property="og:title" content="Fireworks &amp; friends">"#;
+        let (fetcher, url, server) = fixture_on(
+            "www.instagram.com",
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html",
+            Some(body.to_vec()),
+        )
+        .await;
+        let metadata = fetcher.get_metadata(&(url + "p/a-b_C/")).await.unwrap().unwrap();
+        assert_eq!(metadata.title.as_deref(), Some("Fireworks & friends"));
         server.await.unwrap();
     }
 
