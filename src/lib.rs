@@ -44,6 +44,7 @@ pub mod config;
 pub mod db_util;
 pub mod hash_util;
 pub mod html_meta;
+mod oembed;
 pub mod str_util;
 pub mod web_util;
 mod x_embed;

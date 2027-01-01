@@ -9,7 +9,7 @@ and published as HTML pages and a searchable web UI.
 
 - **Follows irssi logs live**, and can import old logs with their original dates
 - **Fetches the title, language and description** of each page, without letting posted URLs reach your internal network
-- **Shows the author and an excerpt** for public X and Twitter posts
+- **Shows YouTube video titles** and **previews of public X and Twitter posts**
 - **Generates static HTML pages** of the last seven days, per channel or combined, from your own templates and in the
   timezone of your choice
 - **Search** by channel, nick, URL and title, with wildcards
@@ -41,7 +41,7 @@ Four programs run side by side and cooperate through the database:
 
 1. **irssi_urlharvest** tails the irssi log files using [linemux](https://crates.io/crates/linemux), and stores every
    URL it finds.
-2. **urllog_meta** wakes up when a URL has no metadata yet and stores the page metadata or X post preview.
+2. **urllog_meta** wakes up when a URL has no metadata yet and stores the page metadata, YouTube title or X post preview.
 3. **urllog_generator** wakes up when there is something new to show, and generates the HTML pages from
    [Tera](https://keats.github.io/tera/) templates.
 4. **urllog_actions** is an [Axum](https://github.com/tokio-rs/axum) web server for searching, removing URLs and
@@ -185,8 +185,11 @@ browser of someone who is logged in (CSRF). Take this into account in the access
 - A fetch can take ten seconds and follow five redirects. Reads are limited to the first 1 MiB. Ordinary pages are
   read as text or XHTML, with `(N/A)` used as the title for unsupported content types.
 - For public `x.com` and `twitter.com` posts, `urllog_meta` sends a canonical URL containing the post ID to
-  `publish.x.com`. It uses the author and a plain-text excerpt from the oEmbed response as the title. Language and
-  description are stored as `(N/A)`. Use the refresh button to fetch a preview for a previously processed link.
+  `publish.x.com`. It uses the author and a plain-text excerpt from the oEmbed response as the title.
+- For YouTube watch, Shorts, live, embed and `youtu.be` links, `urllog_meta` sends a canonical URL containing the
+  video ID to `www.youtube.com/oembed` and uses the returned title. The lookup works without an API key.
+- Language and description are stored as `(N/A)` for successful oEmbed lookups. Use the refresh button to fetch a
+  preview or video title for a previously processed link.
 - Titles are limited to 400 bytes, language tags to 128 and descriptions to 4096.
 - A failed fetch is stored with the error as its title, and is not retried. Use the refresh button for that.
 - Run only one `urllog_meta` at a time.

@@ -10,7 +10,11 @@ use reqwest::{
 use serde::de::DeserializeOwned;
 use url::{Host, Url};
 
-use crate::{x_embed, *};
+use crate::{
+    oembed::{OEmbedRequest, YouTubeEmbed},
+    x_embed::XEmbed,
+    *,
+};
 
 pub const MAX_URL_BYTES: usize = 4096;
 const BODY_LIMIT: usize = 1024 * 1024;
@@ -78,17 +82,18 @@ impl HttpFetcher {
     }
 
     pub async fn get_metadata(&self, input: &str) -> anyhow::Result<Option<HtmlMetadata>> {
-        if let Some(oembed) = x_embed::oembed_url(input) {
-            let title = self
-                .get_json::<x_embed::XEmbed>(oembed.as_str())
+        let title = match OEmbedRequest::for_url(input) {
+            Some(OEmbedRequest::X(url)) => self.get_json::<XEmbed>(url.as_str()).await?.and_then(XEmbed::title),
+            Some(OEmbedRequest::YouTube(url)) => self
+                .get_json::<YouTubeEmbed>(url.as_str())
                 .await?
-                .and_then(x_embed::XEmbed::title);
-            return Ok(title.map(|title| HtmlMetadata {
-                title: Some(title),
-                ..Default::default()
-            }));
-        }
-        Ok(self.get_text(input).await?.map(|text| extract_metadata(&text.body)))
+                .and_then(YouTubeEmbed::title),
+            None => return Ok(self.get_text(input).await?.map(|text| extract_metadata(&text.body))),
+        };
+        Ok(title.map(|title| HtmlMetadata {
+            title: Some(title),
+            ..Default::default()
+        }))
     }
 
     pub async fn get_text(&self, input: &str) -> anyhow::Result<Option<FetchedText>> {
@@ -347,14 +352,14 @@ mod tests {
         server.await.unwrap();
 
         let (fetcher, url, server) = fixture(headers, Some(body.to_vec())).await;
-        let embed = fetcher.get_json::<x_embed::XEmbed>(&url).await.unwrap().unwrap();
+        let embed = fetcher.get_json::<XEmbed>(&url).await.unwrap().unwrap();
         assert_eq!(embed.title().as_deref(), Some("Post"));
         server.await.unwrap();
 
         let mut oversized = body.to_vec();
         oversized.resize(BODY_LIMIT + 1, b' ');
         let (fetcher, url, server) = fixture(headers, Some(oversized)).await;
-        assert!(fetcher.get_json::<x_embed::XEmbed>(&url).await.unwrap().is_none());
+        assert!(fetcher.get_json::<XEmbed>(&url).await.unwrap().is_none());
         server.await.unwrap();
 
         let (fetcher, url, server) = fixture(headers, Some(b"{".to_vec())).await;

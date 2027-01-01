@@ -1,4 +1,4 @@
-//! X post URLs and plain-text previews from oEmbed responses.
+//! Plain-text X post previews from oEmbed responses.
 
 use std::cell::RefCell;
 
@@ -6,54 +6,11 @@ use html5ever::tokenizer::{
     BufferQueue, CharacterTokens, EndTag, StartTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
     states::RawKind,
 };
-use url::Url;
 
 use crate::{
     html_meta::{TITLE_BYTES, TitleText, bounded_text},
     *,
 };
-
-pub(crate) fn oembed_url(input: &str) -> Option<Url> {
-    if input.len() > MAX_URL_BYTES {
-        return None;
-    }
-    let url = Url::parse(input).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !matches!(
-            url.host_str()?,
-            "x.com" | "www.x.com" | "mobile.x.com" | "twitter.com" | "www.twitter.com" | "mobile.twitter.com"
-        )
-        || url.port().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
-    }
-
-    let (account, path) = url.path().strip_prefix('/')?.split_once('/')?;
-    if account.is_empty() || !account.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'_') {
-        return None;
-    }
-    let path = if account == "i" {
-        path.strip_prefix("web/").unwrap_or(path)
-    } else {
-        path
-    };
-    let id = path.strip_prefix("status/")?.split('/').next()?;
-    if !id.bytes().all(|ch| ch.is_ascii_digit()) {
-        return None;
-    }
-    let id: u64 = id.parse().ok()?;
-    let post = format!("https://x.com/i/status/{id}");
-    let mut oembed = Url::parse("https://publish.x.com/oembed").expect("valid X oEmbed URL");
-    oembed.query_pairs_mut().extend_pairs([
-        ("url", post.as_str()),
-        ("omit_script", "true"),
-        ("hide_thread", "true"),
-        ("dnt", "true"),
-    ]);
-    Some(oembed)
-}
 
 #[derive(Deserialize)]
 pub(crate) struct XEmbed {
@@ -172,43 +129,6 @@ fn extract_post(html: &str, max_bytes: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn canonicalizes_supported_x_and_twitter_post_urls() {
-        for input in [
-            "https://x.com/author/status/123456789?s=20#fragment",
-            "https://mobile.twitter.com/author/status/123456789/photo/1",
-            "https://www.twitter.com/author/status/123456789",
-            "https://x.com/i/status/123456789",
-            "https://x.com/i/web/status/123456789",
-        ] {
-            let oembed = oembed_url(input).unwrap();
-            assert_eq!(oembed.scheme(), "https");
-            assert_eq!(oembed.host_str(), Some("publish.x.com"));
-            assert_eq!(oembed.path(), "/oembed");
-            let query: HashMap<_, _> = oembed.query_pairs().collect();
-            assert_eq!(query.len(), 4);
-            assert_eq!(query["url"], "https://x.com/i/status/123456789");
-            for flag in ["omit_script", "hide_thread", "dnt"] {
-                assert_eq!(query[flag], "true");
-            }
-        }
-    }
-
-    #[test]
-    fn leaves_non_post_urls_to_normal_metadata_fetching() {
-        for input in [
-            "https://x.com/author",
-            "https://x.com/author/status/not-a-post",
-            "https://x.com/author/status/",
-            "https://x.com.example/author/status/123",
-            "https://user:pass@x.com/author/status/123",
-            "https://x.com:444/author/status/123",
-            "ftp://x.com/author/status/123",
-        ] {
-            assert!(oembed_url(input).is_none(), "{input}");
-        }
-    }
 
     #[test]
     fn formats_the_embedded_post_as_plain_text_without_attribution_or_scripts() {
