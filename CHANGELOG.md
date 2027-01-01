@@ -12,6 +12,10 @@ Jump to: [2.2 robustness](#220---2026-10-19) · [2.0 Axum](#200---2025-10-08) ·
 
 ## Unreleased
 
+## 2.2.6 - 2027-01-01
+
+- Updated dependencies, including jiff 1.2.
+
 ## 2.2.5 - 2026-12-31
 
 - Replaced the unmaintained date and time libraries chrono and chrono-tz with jiff.
