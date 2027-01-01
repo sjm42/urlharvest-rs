@@ -120,20 +120,17 @@ async fn process_meta(dbc: &DbCtx, fetcher: &HttpFetcher, mode: ProcessMode) -> 
 }
 
 pub async fn update_meta(dbc: &DbCtx, fetcher: &HttpFetcher, url_id: i32, url_s: &str) -> anyhow::Result<()> {
-    let (mut title, lang, descr) = match fetcher.get_text(url_s).await {
+    let (mut title, lang, descr) = match fetcher.get_metadata(url_s).await {
         Err(e) => {
             warn!("Metadata fetch failed for URL #{url_id}: {e:#}");
             (format!("(URL fetch error: {e:#})"), STR_ERR.into(), STR_ERR.into())
         }
         Ok(None) => (STR_NA.into(), STR_NA.into(), STR_NA.into()),
-        Ok(Some(text)) => {
-            let metadata = extract_metadata(&text.body);
-            (
-                metadata.title.unwrap_or_else(|| STR_NA.to_owned()),
-                metadata.lang.unwrap_or_else(|| STR_NA.to_owned()),
-                metadata.descr.unwrap_or_else(|| STR_NA.to_owned()),
-            )
-        }
+        Ok(Some(metadata)) => (
+            metadata.title.unwrap_or_else(|| STR_NA.to_owned()),
+            metadata.lang.unwrap_or_else(|| STR_NA.to_owned()),
+            metadata.descr.unwrap_or_else(|| STR_NA.to_owned()),
+        ),
     };
 
     // Cleanup the title

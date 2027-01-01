@@ -3259,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "urlharvest"
-version = "2.2.6"
+version = "2.2.7"
 dependencies = [
  "anyhow",
  "axum",

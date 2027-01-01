@@ -12,6 +12,11 @@ Jump to: [2.2 robustness](#220---2026-10-19) · [2.0 Axum](#200---2025-10-08) ·
 
 ## Unreleased
 
+## 2.2.7 - 2027-01-01
+
+- Public X and Twitter post links now show the author and a post excerpt on the generated pages and in search.
+  Use the refresh button to update a title that was already fetched.
+
 ## 2.2.6 - 2027-01-01
 
 - Updated dependencies, including jiff 1.2.

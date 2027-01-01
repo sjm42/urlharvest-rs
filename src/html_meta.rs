@@ -7,7 +7,8 @@ use html5ever::tokenizer::{
 
 use crate::*;
 
-const TITLE_BYTES: usize = 397;
+// Leave room for an ellipsis in a 400-byte title.
+pub(crate) const TITLE_BYTES: usize = 397;
 const DESCRIPTION_BYTES: usize = 4096;
 
 #[derive(Debug, Default)]
@@ -22,9 +23,52 @@ struct MetadataState {
     metadata: HtmlMetadata,
     active: bool,
     title_seen: bool,
+    title: TitleText,
+}
+
+#[derive(Default)]
+pub(crate) struct TitleText {
     pending_space: bool,
-    truncated: bool,
-    title: String,
+    pub(crate) truncated: bool,
+    text: String,
+}
+
+impl TitleText {
+    pub(crate) fn space(&mut self) {
+        self.pending_space = !self.text.is_empty();
+    }
+
+    pub(crate) fn push(&mut self, text: &str, max_bytes: usize) {
+        if self.truncated {
+            return;
+        }
+        for ch in text.chars() {
+            if ch.is_whitespace() {
+                self.space();
+            } else if !ch.is_control() {
+                let needed = ch.len_utf8() + usize::from(self.pending_space);
+                if self.text.len() + needed > max_bytes {
+                    self.truncated = true;
+                    break;
+                }
+                if self.pending_space {
+                    self.text.push(' ');
+                    self.pending_space = false;
+                }
+                self.text.push(ch);
+            }
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> Option<String> {
+        if self.text.is_empty() {
+            return None;
+        }
+        if self.truncated {
+            self.text.push_str("...");
+        }
+        Some(self.text)
+    }
 }
 
 impl MetadataState {
@@ -60,24 +104,7 @@ impl MetadataState {
                 _ => {}
             },
             TagToken(tag) if tag.kind == EndTag && &*tag.name == "title" => self.active = false,
-            CharacterTokens(text) if self.active && !self.truncated => {
-                for ch in text.chars() {
-                    if ch.is_whitespace() {
-                        self.pending_space = !self.title.is_empty();
-                    } else if !ch.is_control() {
-                        let needed = ch.len_utf8() + usize::from(self.pending_space);
-                        if self.title.len() + needed > TITLE_BYTES {
-                            self.truncated = true;
-                            break;
-                        }
-                        if self.pending_space {
-                            self.title.push(' ');
-                            self.pending_space = false;
-                        }
-                        self.title.push(ch);
-                    }
-                }
-            }
+            CharacterTokens(text) if self.active => self.title.push(&text, TITLE_BYTES),
             _ => {}
         }
         TokenSinkResult::Continue
@@ -98,7 +125,7 @@ impl TokenSink for MetadataSink {
     }
 }
 
-fn bounded_text(text: &str, max_bytes: usize) -> Option<String> {
+pub(crate) fn bounded_text(text: &str, max_bytes: usize) -> Option<String> {
     let text: String = text
         .chars()
         .filter(|ch| !ch.is_control() || ch.is_whitespace())
@@ -120,12 +147,7 @@ pub fn extract_metadata(body: &str) -> HtmlMetadata {
     }
     tokenizer.end();
     let mut state = tokenizer.sink.0.into_inner();
-    if !state.title.is_empty() {
-        if state.truncated {
-            state.title.push_str("...");
-        }
-        state.metadata.title = Some(state.title);
-    }
+    state.metadata.title = state.title.finish();
     state.metadata
 }
 

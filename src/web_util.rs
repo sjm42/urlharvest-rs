@@ -7,9 +7,10 @@ use reqwest::{
     dns::{Addrs, Name, Resolve, Resolving},
     header,
 };
+use serde::de::DeserializeOwned;
 use url::{Host, Url};
 
-use crate::*;
+use crate::{x_embed, *};
 
 pub const MAX_URL_BYTES: usize = 4096;
 const BODY_LIMIT: usize = 1024 * 1024;
@@ -25,6 +26,21 @@ pub struct HttpFetcher {
 pub struct FetchedText {
     pub body: String,
     pub truncated: bool,
+}
+
+#[derive(Clone, Copy)]
+enum BodyFormat {
+    Text,
+    Json,
+}
+
+impl BodyFormat {
+    fn accepts(self, media_type: &str) -> bool {
+        match self {
+            Self::Text => media_type.starts_with("text/") || media_type == "application/xhtml+xml",
+            Self::Json => media_type == "application/json",
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -61,13 +77,43 @@ impl HttpFetcher {
         Ok(Self { client })
     }
 
+    pub async fn get_metadata(&self, input: &str) -> anyhow::Result<Option<HtmlMetadata>> {
+        if let Some(oembed) = x_embed::oembed_url(input) {
+            let title = self
+                .get_json::<x_embed::XEmbed>(oembed.as_str())
+                .await?
+                .and_then(x_embed::XEmbed::title);
+            return Ok(title.map(|title| HtmlMetadata {
+                title: Some(title),
+                ..Default::default()
+            }));
+        }
+        Ok(self.get_text(input).await?.map(|text| extract_metadata(&text.body)))
+    }
+
     pub async fn get_text(&self, input: &str) -> anyhow::Result<Option<FetchedText>> {
-        timeout(FETCH_TIMEOUT, self.get_text_inner(input))
+        self.get_body(input, BodyFormat::Text).await
+    }
+
+    async fn get_json<T: DeserializeOwned>(&self, input: &str) -> anyhow::Result<Option<T>> {
+        let Some(body) = self
+            .get_body(input, BodyFormat::Json)
+            .await?
+            .filter(|body| !body.truncated)
+        else {
+            return Ok(None);
+        };
+        let json = serde_json::from_str(&body.body).context("Invalid JSON response")?;
+        Ok(Some(json))
+    }
+
+    async fn get_body(&self, input: &str, format: BodyFormat) -> anyhow::Result<Option<FetchedText>> {
+        timeout(FETCH_TIMEOUT, self.get_body_inner(input, format))
             .await
             .context("HTTP fetch timed out")?
     }
 
-    async fn get_text_inner(&self, input: &str) -> anyhow::Result<Option<FetchedText>> {
+    async fn get_body_inner(&self, input: &str, format: BodyFormat) -> anyhow::Result<Option<FetchedText>> {
         if input.len() > MAX_URL_BYTES {
             bail!("URL exceeds {MAX_URL_BYTES} bytes");
         }
@@ -98,7 +144,7 @@ impl HttpFetcher {
                 .to_str()?
                 .to_owned();
             let media = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-            if !media.starts_with("text/") && media != "application/xhtml+xml" {
+            if !format.accepts(&media) {
                 return Ok(None);
             }
             let mut bytes = Vec::new();
@@ -279,6 +325,42 @@ mod tests {
             .unwrap();
         server.abort();
         assert!(result.is_none());
+    }
+
+    #[tokio::test]
+    async fn fetches_title_language_and_description_from_ordinary_pages() {
+        let body = br#"<html lang="fi"><title>Fish &amp; chips</title><meta name="description" content="Lunch">"#;
+        let (fetcher, url, server) = fixture("HTTP/1.1 200 OK\r\nContent-Type: text/html", Some(body.to_vec())).await;
+        let metadata = fetcher.get_metadata(&url).await.unwrap().unwrap();
+        assert_eq!(metadata.title.as_deref(), Some("Fish & chips"));
+        assert_eq!(metadata.lang.as_deref(), Some("fi"));
+        assert_eq!(metadata.descr.as_deref(), Some("Lunch"));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reads_oembed_json_only_as_json_and_rejects_truncated_bodies() {
+        let headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8";
+        let body = br#"{"html":"<blockquote class='twitter-tweet'><p>Post</p></blockquote>"}"#;
+        let (fetcher, url, server) = fixture(headers, Some(body.to_vec())).await;
+        assert!(fetcher.get_metadata(&url).await.unwrap().is_none());
+        server.await.unwrap();
+
+        let (fetcher, url, server) = fixture(headers, Some(body.to_vec())).await;
+        let embed = fetcher.get_json::<x_embed::XEmbed>(&url).await.unwrap().unwrap();
+        assert_eq!(embed.title().as_deref(), Some("Post"));
+        server.await.unwrap();
+
+        let mut oversized = body.to_vec();
+        oversized.resize(BODY_LIMIT + 1, b' ');
+        let (fetcher, url, server) = fixture(headers, Some(oversized)).await;
+        assert!(fetcher.get_json::<x_embed::XEmbed>(&url).await.unwrap().is_none());
+        server.await.unwrap();
+
+        let (fetcher, url, server) = fixture(headers, Some(b"{".to_vec())).await;
+        let result = fetcher.get_json::<serde_json::Value>(&url).await;
+        assert_eq!(result.unwrap_err().to_string(), "Invalid JSON response");
+        server.await.unwrap();
     }
 
     #[tokio::test]
